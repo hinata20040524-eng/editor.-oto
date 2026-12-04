@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -277,7 +278,7 @@ private fun encodeProject(frames: List<AnimationFrame>): String {
         val strokes = JSONArray()
         frame.strokes.forEach { stroke ->
             val item = JSONObject()
-            item.put("color", stroke.color.value.toString())
+            item.put("color", stroke.color.toArgb())
             item.put("width", stroke.width.toDouble())
             item.put("eraser", stroke.eraser)
             val points = JSONArray()
@@ -311,7 +312,7 @@ private fun decodeProject(raw: String): List<AnimationFrame> {
             }
             strokes.add(StrokeData(
                 points = points,
-                color = Color(item.getString("color").toLong()),
+                color = Color(item.getInt("color")),
                 width = item.getDouble("width").toFloat(),
                 eraser = item.optBoolean("eraser", false)
             ))
