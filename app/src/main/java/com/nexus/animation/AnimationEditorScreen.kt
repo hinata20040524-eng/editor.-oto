@@ -165,6 +165,28 @@ fun AnimationEditorScreen() {
             Toast.makeText(context, "Belum ada proyek tersimpan atau file rusak", Toast.LENGTH_LONG).show()
         }
     }
+    fun transformSelected(scale: Float = 1f, degrees: Float = 0f) {
+        val id = selectedObjectId ?: return
+        val selected = frames[selectedFrame].strokes.filter { it.objectId == id }
+        val points = selected.flatMap { it.points }
+        if (points.isEmpty()) return
+        snapshot()
+        val center = Offset(points.map { it.x }.average().toFloat(), points.map { it.y }.average().toFloat())
+        val radians = Math.toRadians(degrees.toDouble())
+        val cosA = kotlin.math.cos(radians).toFloat()
+        val sinA = kotlin.math.sin(radians).toFloat()
+        frames[selectedFrame] = frames[selectedFrame].copy(strokes = frames[selectedFrame].strokes.map { stroke ->
+            if (stroke.objectId != id) stroke else stroke.copy(
+                points = stroke.points.map { point ->
+                    val dx = (point.x - center.x) * scale
+                    val dy = (point.y - center.y) * scale
+                    Offset(center.x + dx * cosA - dy * sinA, center.y + dx * sinA + dy * cosA)
+                },
+                width = (stroke.width * scale).coerceIn(1f, 80f)
+            )
+        })
+    }
+
     fun insertAsset(asset: NexusAsset) {
         if (canvasSize.width <= 0 || canvasSize.height <= 0) {
             Toast.makeText(context, "Kanvas belum siap", Toast.LENGTH_SHORT).show()
@@ -206,7 +228,7 @@ fun AnimationEditorScreen() {
                 Text("NEXUS", color = Color(0xFF8EA8FF), fontSize = 12.sp)
                 Text("2D ANIMATION STUDIO", color = Color.White, fontSize = 17.sp)
             }
-            Text("BUILD 003", color = Color(0xFF8D98AE), fontSize = 10.sp)
+            Text("BUILD 005", color = Color(0xFF8D98AE), fontSize = 10.sp)
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -237,6 +259,10 @@ fun AnimationEditorScreen() {
                     selectedObjectId = null
                 }
             }
+            SmallAction("Ukuran −") { transformSelected(scale = 0.85f) }
+            SmallAction("Ukuran +") { transformSelected(scale = 1.18f) }
+            SmallAction("Putar −15°") { transformSelected(degrees = -15f) }
+            SmallAction("Putar +15°") { transformSelected(degrees = 15f) }
             SmallAction("Hapus Frame") {
                 if (frames.size > 1) {
                     snapshot()
@@ -412,7 +438,8 @@ fun AnimationEditorScreen() {
         }
         Spacer(Modifier.height(5.dp))
         Text(
-            if (moveMode) "MODE PINDAH • Geser objek untuk memindahkan"
+            if (selectedObjectId != null) "OBJEK TERPILIH • Gunakan Ukuran dan Putar"
+            else if (moveMode) "MODE PINDAH • Sentuh lalu geser objek"
             else "Frame ${selectedFrame + 1}/${frames.size} • Tarik jari untuk menggambar",
             color = Color(0xFF8995AA), fontSize = 10.sp
         )
@@ -444,7 +471,7 @@ fun AnimationEditorScreen() {
                         }
                     }
                     if (filtered.isEmpty()) Text("Aset tidak ditemukan.")
-                    Text("Pilih aset untuk menambahkannya ke tengah kanvas pada frame aktif.",
+                    Text("Pilih aset untuk menambahkannya ke tengah kanvas pada frame aktif. Aktifkan Pindah untuk memilih dan menggeser objek.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                 }
             },
