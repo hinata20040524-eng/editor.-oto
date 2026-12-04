@@ -32,12 +32,14 @@ import androidx.compose.ui.layout.onSizeChanged
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 private data class StrokeData(
     val points: List<Offset>,
     val color: Color = Color(0xFFE9EDF8),
     val width: Float = 7f,
-    val eraser: Boolean = false
+    val eraser: Boolean = false,
+    val objectId: String = UUID.randomUUID().toString()
 )
 private data class AnimationFrame(val strokes: List<StrokeData> = emptyList())
 
@@ -123,6 +125,9 @@ fun AnimationEditorScreen() {
     var assetQuery by remember { mutableStateOf("") }
     var assetCategory by remember { mutableStateOf("Semua") }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    var moveMode by remember { mutableStateOf(false) }
+    var selectedObjectId by remember { mutableStateOf<String?>(null) }
+    var movingObjectId by remember { mutableStateOf<String?>(null) }
 
     fun snapshot() {
         undoStack.add(frames.toList())
@@ -169,18 +174,22 @@ fun AnimationEditorScreen() {
         val center = Offset(canvasSize.width / 2f, canvasSize.height / 2f)
         val w = canvasSize.width * asset.width
         val h = canvasSize.height * asset.height
+        val groupId = UUID.randomUUID().toString()
         val added = asset.paths.map { normalized ->
             StrokeData(
                 points = normalized.map { p ->
                     Offset(center.x + (p.x - .5f) * w, center.y + (p.y - .5f) * h)
                 },
                 color = brushColor,
-                width = brushWidth.coerceAtLeast(3f)
+                width = brushWidth.coerceAtLeast(3f),
+                objectId = groupId
             )
         }
         frames[selectedFrame] = frames[selectedFrame].copy(strokes = frames[selectedFrame].strokes + added)
+        selectedObjectId = groupId
+        moveMode = true
         showAssets = false
-        Toast.makeText(context, "${asset.name} ditambahkan ke frame ${selectedFrame + 1}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, "${asset.name} ditambahkan. Geser untuk memindahkan.", Toast.LENGTH_SHORT).show()
     }
 
     LaunchedEffect(isPlaying, fps, frames.size) {
@@ -216,11 +225,26 @@ fun AnimationEditorScreen() {
                 frames.add(insertion, frames[selectedFrame].copy(strokes = frames[selectedFrame].strokes.toList()))
                 selectedFrame = insertion
             }
-            SmallAction("Hapus") {
+            SmallAction("Hapus Objek") {
+                val target = selectedObjectId
+                if (target == null) {
+                    Toast.makeText(context, "Pilih objek dengan mode Pindah terlebih dahulu", Toast.LENGTH_SHORT).show()
+                } else {
+                    snapshot()
+                    frames[selectedFrame] = frames[selectedFrame].copy(
+                        strokes = frames[selectedFrame].strokes.filterNot { it.objectId == target }
+                    )
+                    selectedObjectId = null
+                }
+            }
+            SmallAction("Hapus Frame") {
                 if (frames.size > 1) {
                     snapshot()
                     frames.removeAt(selectedFrame)
                     selectedFrame = selectedFrame.coerceAtMost(frames.lastIndex)
+                    selectedObjectId = null
+                } else {
+                    Toast.makeText(context, "Minimal harus ada satu frame", Toast.LENGTH_SHORT).show()
                 }
             }
             SmallAction("Undo") {
@@ -240,7 +264,15 @@ fun AnimationEditorScreen() {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             SmallAction("Assets") { showAssets = true }
-            SmallAction(if (eraserMode) "Eraser: ON" else "Brush") { eraserMode = !eraserMode }
+            SmallAction(if (moveMode) "Pindah: ON" else "Pindah") {
+                moveMode = !moveMode
+                eraserMode = false
+                currentStroke = emptyList()
+            }
+            SmallAction(if (eraserMode) "Eraser: ON" else "Brush") {
+                eraserMode = !eraserMode
+                if (eraserMode) moveMode = false
+            }
             SmallAction("Save") { saveProject() }
             SmallAction("Load") { loadProject() }
             SmallAction(if (isPlaying) "Pause" else "▶ Play") { isPlaying = !isPlaying }
@@ -285,30 +317,67 @@ fun AnimationEditorScreen() {
                 modifier = Modifier.fillMaxSize()
                     .onSizeChanged { canvasSize = it }
                     .background(Color(0xFF171C27), RoundedCornerShape(8.dp))
-                    .pointerInput(selectedFrame, frames.size, brushColor, brushWidth, eraserMode, isPlaying) {
+                    .pointerInput(selectedFrame, frames.size, brushColor, brushWidth, eraserMode, isPlaying, moveMode) {
                         detectDragGestures(
-                            onDragStart = { start -> if (!isPlaying) currentStroke = listOf(start) },
-                            onDrag = { change, _ ->
+                            onDragStart = { start ->
                                 if (!isPlaying) {
-                                    currentStroke = currentStroke + change.position
-                                    change.consume()
+                                    if (moveMode) {
+                                        val hit = hitTestObject(frames[selectedFrame], start)
+                                        selectedObjectId = hit
+                                        movingObjectId = hit
+                                        if (hit != null) snapshot()
+                                    } else {
+                                        currentStroke = listOf(start)
+                                    }
+                                }
+                            },
+                            onDrag = { change, dragAmount ->
+                                if (!isPlaying) {
+                                    if (moveMode) {
+                                        val id = movingObjectId
+                                        if (id != null) {
+                                            frames[selectedFrame] = frames[selectedFrame].copy(
+                                                strokes = frames[selectedFrame].strokes.map { stroke ->
+                                                    if (stroke.objectId == id) stroke.copy(
+                                                        points = stroke.points.map { it + dragAmount }
+                                                    ) else stroke
+                                                }
+                                            )
+                                            change.consume()
+                                        }
+                                    } else {
+                                        currentStroke = currentStroke + change.position
+                                        change.consume()
+                                    }
                                 }
                             },
                             onDragEnd = {
-                                if (!isPlaying && currentStroke.isNotEmpty()) {
+                                if (!isPlaying && !moveMode && currentStroke.isNotEmpty()) {
                                     snapshot()
                                     frames[selectedFrame] = frames[selectedFrame].copy(
-                                        strokes = frames[selectedFrame].strokes + StrokeData(currentStroke, brushColor, brushWidth, eraserMode)
+                                        strokes = frames[selectedFrame].strokes + StrokeData(
+                                            points = currentStroke,
+                                            color = brushColor,
+                                            width = brushWidth,
+                                            eraser = eraserMode
+                                        )
                                     )
                                 }
                                 currentStroke = emptyList()
+                                movingObjectId = null
                             },
-                            onDragCancel = { currentStroke = emptyList() }
+                            onDragCancel = {
+                                currentStroke = emptyList()
+                                movingObjectId = null
+                            }
                         )
                     }
             ) {
                 if (onionSkin && selectedFrame > 0) {
                     frames[selectedFrame - 1].strokes.forEach { drawStroke(it, Color(0x557C9CFF)) }
+                }
+                active.strokes.filter { it.objectId == selectedObjectId }.forEach {
+                    drawStroke(it, Color(0xFF67DCC2))
                 }
                 active.strokes.forEach { drawStroke(it, if (it.eraser) Color(0xFF171C27) else it.color) }
                 if (currentStroke.isNotEmpty()) {
@@ -342,8 +411,11 @@ fun AnimationEditorScreen() {
             }
         }
         Spacer(Modifier.height(5.dp))
-        Text("Frame ${selectedFrame + 1}/${frames.size} • Tarik jari untuk menggambar",
-            color = Color(0xFF8995AA), fontSize = 10.sp)
+        Text(
+            if (moveMode) "MODE PINDAH • Geser objek untuk memindahkan"
+            else "Frame ${selectedFrame + 1}/${frames.size} • Tarik jari untuk menggambar",
+            color = Color(0xFF8995AA), fontSize = 10.sp
+        )
     }
 
     if (showAssets) {
@@ -382,7 +454,7 @@ fun AnimationEditorScreen() {
 }
 
 private fun encodeProject(frames: List<AnimationFrame>): String {
-    val root = JSONObject().put("format", "nexus2d").put("version", 3)
+    val root = JSONObject().put("format", "nexus2d").put("version", 4)
     val frameArray = JSONArray()
     frames.forEach { frame ->
         val strokes = JSONArray()
@@ -390,7 +462,7 @@ private fun encodeProject(frames: List<AnimationFrame>): String {
             val points = JSONArray()
             stroke.points.forEach { point -> points.put(JSONObject().put("x", point.x.toDouble()).put("y", point.y.toDouble())) }
             strokes.put(JSONObject().put("color", stroke.color.toArgb()).put("width", stroke.width.toDouble())
-                .put("eraser", stroke.eraser).put("points", points))
+                .put("eraser", stroke.eraser).put("objectId", stroke.objectId).put("points", points))
         }
         frameArray.put(JSONObject().put("strokes", strokes))
     }
@@ -414,7 +486,13 @@ private fun decodeProject(raw: String): List<AnimationFrame> {
                 val point = pointArray.getJSONObject(k)
                 points.add(Offset(point.getDouble("x").toFloat(), point.getDouble("y").toFloat()))
             }
-            strokes.add(StrokeData(points, Color(item.getInt("color")), item.getDouble("width").toFloat(), item.optBoolean("eraser", false)))
+            strokes.add(StrokeData(
+                points = points,
+                color = Color(item.getInt("color")),
+                width = item.getDouble("width").toFloat(),
+                eraser = item.optBoolean("eraser", false),
+                objectId = item.optString("objectId").ifBlank { UUID.randomUUID().toString() }
+            ))
         }
         result.add(AnimationFrame(strokes))
     }
@@ -426,6 +504,23 @@ private fun SmallAction(label: String, onClick: () -> Unit) {
     FilledTonalButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)) {
         Text(label, fontSize = 10.sp)
     }
+}
+
+
+private fun hitTestObject(frame: AnimationFrame, point: Offset): String? {
+    val candidates = frame.strokes.groupBy { it.objectId }
+    return candidates.mapNotNull { (id, strokes) ->
+        val all = strokes.flatMap { it.points }
+        if (all.isEmpty()) return@mapNotNull null
+        val minX = all.minOf { it.x } - 30f
+        val maxX = all.maxOf { it.x } + 30f
+        val minY = all.minOf { it.y } - 30f
+        val maxY = all.maxOf { it.y } + 30f
+        if (point.x in minX..maxX && point.y in minY..maxY) {
+            val center = Offset((minX + maxX) / 2f, (minY + maxY) / 2f)
+            id to (point - center).getDistance()
+        } else null
+    }.minByOrNull { it.second }?.first
 }
 
 private fun pathFrom(points: List<Offset>): Path = Path().apply {
