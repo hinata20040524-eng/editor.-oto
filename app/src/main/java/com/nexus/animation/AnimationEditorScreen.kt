@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,10 +23,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -38,10 +41,68 @@ private data class StrokeData(
 )
 private data class AnimationFrame(val strokes: List<StrokeData> = emptyList())
 
+private data class NexusAsset(
+    val id: String,
+    val name: String,
+    val category: String,
+    val width: Float,
+    val height: Float,
+    val paths: List<List<Offset>>
+)
+
 private val palette = listOf(
     Color(0xFFE9EDF8), Color(0xFF111111), Color(0xFFFF5252),
     Color(0xFFFFC107), Color(0xFF4CAF50), Color(0xFF2196F3),
     Color(0xFFB388FF), Color(0xFFFF80AB)
+)
+
+private fun poly(points: List<Pair<Float, Float>>) = points.map { Offset(it.first, it.second) }
+
+private val assetCatalog = listOf(
+    NexusAsset("stick-person", "Stickman", "Karakter", .34f, .62f, listOf(
+        poly(listOf(.5f to .04f, .66f to .13f, .5f to .22f, .34f to .13f, .5f to .04f)),
+        poly(listOf(.5f to .22f, .5f to .62f)),
+        poly(listOf(.5f to .32f, .18f to .48f)),
+        poly(listOf(.5f to .32f, .82f to .48f)),
+        poly(listOf(.5f to .62f, .25f to .98f)),
+        poly(listOf(.5f to .62f, .76f to .98f))
+    )),
+    NexusAsset("person", "Karakter sederhana", "Karakter", .38f, .68f, listOf(
+        poly(listOf(.5f to .03f, .72f to .12f, .68f to .28f, .5f to .34f, .32f to .28f, .28f to .12f, .5f to .03f)),
+        poly(listOf(.5f to .34f, .5f to .72f)),
+        poly(listOf(.5f to .42f, .12f to .62f)),
+        poly(listOf(.5f to .42f, .88f to .62f)),
+        poly(listOf(.5f to .72f, .22f to .99f)),
+        poly(listOf(.5f to .72f, .78f to .99f))
+    )),
+    NexusAsset("tree", "Pohon", "Alam", .48f, .62f, listOf(
+        poly(listOf(.5f to .03f, .12f to .48f, .35f to .43f, .2f to .68f, .42f to .62f, .42f to .82f, .58f to .82f, .58f to .62f, .8f to .68f, .65f to .43f, .88f to .48f, .5f to .03f)),
+        poly(listOf(.44f to .82f, .44f to .99f, .56f to .99f, .56f to .82f))
+    )),
+    NexusAsset("house", "Rumah", "Bangunan", .62f, .52f, listOf(
+        poly(listOf(.08f to .42f, .5f to .04f, .92f to .42f)),
+        poly(listOf(.18f to .36f, .18f to .96f, .82f to .96f, .82f to .36f)),
+        poly(listOf(.42f to .96f, .42f to .64f, .58f to .64f, .58f to .96f)),
+        poly(listOf(.25f to .52f, .38f to .52f, .38f to .66f, .25f to .66f, .25f to .52f)),
+        poly(listOf(.62f to .52f, .75f to .52f, .75f to .66f, .62f to .66f, .62f to .52f))
+    )),
+    NexusAsset("car", "Mobil", "Kendaraan", .68f, .36f, listOf(
+        poly(listOf(.05f to .65f, .16f to .38f, .34f to .32f, .65f to .32f, .82f to .48f, .95f to .58f, .95f to .82f, .05f to .82f, .05f to .65f)),
+        poly(listOf(.25f to .43f, .35f to .18f, .64f to .18f, .8f to .48f)),
+        poly(listOf(.2f to .82f, .2f to .94f, .36f to .94f, .36f to .82f)),
+        poly(listOf(.66f to .82f, .66f to .94f, .82f to .94f, .82f to .82f))
+    )),
+    NexusAsset("ball", "Bola", "Objek", .42f, .42f, listOf(
+        poly((0..32).map { i -> val a = i * Math.PI * 2 / 32; (.5 + .47 * kotlin.math.cos(a)).toFloat() to (.5 + .47 * kotlin.math.sin(a)).toFloat() }),
+        poly(listOf(.18f to .35f, .5f to .5f, .78f to .28f)),
+        poly(listOf(.5f to .5f, .42f to .94f))
+    )),
+    NexusAsset("star", "Bintang", "Objek", .42f, .42f, listOf(
+        poly((0..10).map { i -> val a = -Math.PI / 2 + i * Math.PI / 5; val r = if (i % 2 == 0) .48 else .21; (.5 + r * kotlin.math.cos(a)).toFloat() to (.5 + r * kotlin.math.sin(a)).toFloat() })
+    )),
+    NexusAsset("cloud", "Awan", "Alam", .58f, .36f, listOf(
+        poly(listOf(.12f to .76f, .05f to .62f, .08f to .44f, .22f to .38f, .32f to .15f, .53f to .12f, .68f to .34f, .84f to .35f, .96f to .52f, .91f to .72f, .8f to .82f, .2f to .82f, .12f to .76f))
+    ))
 )
 
 @Composable
@@ -58,6 +119,10 @@ fun AnimationEditorScreen() {
     var brushColor by remember { mutableStateOf(palette.first()) }
     var brushWidth by remember { mutableFloatStateOf(7f) }
     var eraserMode by remember { mutableStateOf(false) }
+    var showAssets by remember { mutableStateOf(false) }
+    var assetQuery by remember { mutableStateOf("") }
+    var assetCategory by remember { mutableStateOf("Semua") }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
 
     fun snapshot() {
         undoStack.add(frames.toList())
@@ -95,6 +160,28 @@ fun AnimationEditorScreen() {
             Toast.makeText(context, "Belum ada proyek tersimpan atau file rusak", Toast.LENGTH_LONG).show()
         }
     }
+    fun insertAsset(asset: NexusAsset) {
+        if (canvasSize.width <= 0 || canvasSize.height <= 0) {
+            Toast.makeText(context, "Kanvas belum siap", Toast.LENGTH_SHORT).show()
+            return
+        }
+        snapshot()
+        val center = Offset(canvasSize.width / 2f, canvasSize.height / 2f)
+        val w = canvasSize.width * asset.width
+        val h = canvasSize.height * asset.height
+        val added = asset.paths.map { normalized ->
+            StrokeData(
+                points = normalized.map { p ->
+                    Offset(center.x + (p.x - .5f) * w, center.y + (p.y - .5f) * h)
+                },
+                color = brushColor,
+                width = brushWidth.coerceAtLeast(3f)
+            )
+        }
+        frames[selectedFrame] = frames[selectedFrame].copy(strokes = frames[selectedFrame].strokes + added)
+        showAssets = false
+        Toast.makeText(context, "${asset.name} ditambahkan ke frame ${selectedFrame + 1}", Toast.LENGTH_SHORT).show()
+    }
 
     LaunchedEffect(isPlaying, fps, frames.size) {
         while (isPlaying && frames.isNotEmpty()) {
@@ -110,7 +197,7 @@ fun AnimationEditorScreen() {
                 Text("NEXUS", color = Color(0xFF8EA8FF), fontSize = 12.sp)
                 Text("2D ANIMATION STUDIO", color = Color.White, fontSize = 17.sp)
             }
-            Text("BUILD 002", color = Color(0xFF8D98AE), fontSize = 10.sp)
+            Text("BUILD 003", color = Color(0xFF8D98AE), fontSize = 10.sp)
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -139,21 +226,20 @@ fun AnimationEditorScreen() {
             SmallAction("Undo") {
                 if (undoStack.isNotEmpty()) {
                     redoStack.add(frames.toList())
-                    val previous = undoStack.removeAt(undoStack.lastIndex)
-                    restore(previous)
+                    restore(undoStack.removeAt(undoStack.lastIndex))
                 }
             }
             SmallAction("Redo") {
                 if (redoStack.isNotEmpty()) {
                     undoStack.add(frames.toList())
-                    val next = redoStack.removeAt(redoStack.lastIndex)
-                    restore(next)
+                    restore(redoStack.removeAt(redoStack.lastIndex))
                 }
             }
         }
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SmallAction("Assets") { showAssets = true }
             SmallAction(if (eraserMode) "Eraser: ON" else "Brush") { eraserMode = !eraserMode }
             SmallAction("Save") { saveProject() }
             SmallAction("Load") { loadProject() }
@@ -197,12 +283,11 @@ fun AnimationEditorScreen() {
         ) {
             Canvas(
                 modifier = Modifier.fillMaxSize()
+                    .onSizeChanged { canvasSize = it }
                     .background(Color(0xFF171C27), RoundedCornerShape(8.dp))
                     .pointerInput(selectedFrame, frames.size, brushColor, brushWidth, eraserMode, isPlaying) {
                         detectDragGestures(
-                            onDragStart = { start ->
-                                if (!isPlaying) currentStroke = listOf(start)
-                            },
+                            onDragStart = { start -> if (!isPlaying) currentStroke = listOf(start) },
                             onDrag = { change, _ ->
                                 if (!isPlaying) {
                                     currentStroke = currentStroke + change.position
@@ -213,9 +298,7 @@ fun AnimationEditorScreen() {
                                 if (!isPlaying && currentStroke.isNotEmpty()) {
                                     snapshot()
                                     frames[selectedFrame] = frames[selectedFrame].copy(
-                                        strokes = frames[selectedFrame].strokes + StrokeData(
-                                            currentStroke, brushColor, brushWidth, eraserMode
-                                        )
+                                        strokes = frames[selectedFrame].strokes + StrokeData(currentStroke, brushColor, brushWidth, eraserMode)
                                     )
                                 }
                                 currentStroke = emptyList()
@@ -230,12 +313,9 @@ fun AnimationEditorScreen() {
                 active.strokes.forEach { drawStroke(it, if (it.eraser) Color(0xFF171C27) else it.color) }
                 if (currentStroke.isNotEmpty()) {
                     val previewColor = if (eraserMode) Color(0xFF171C27) else brushColor
-                    if (currentStroke.size > 1) {
-                        drawPath(pathFrom(currentStroke), previewColor,
-                            style = Stroke(width = brushWidth, cap = StrokeCap.Round))
-                    } else {
-                        drawCircle(previewColor, radius = brushWidth / 2, center = currentStroke.first())
-                    }
+                    if (currentStroke.size > 1) drawPath(pathFrom(currentStroke), previewColor,
+                        style = Stroke(width = brushWidth, cap = StrokeCap.Round))
+                    else drawCircle(previewColor, radius = brushWidth / 2, center = currentStroke.first())
                 }
             }
             Text("AREA GAMBAR", color = Color(0x557F8CA5), fontSize = 10.sp,
@@ -252,11 +332,9 @@ fun AnimationEditorScreen() {
                     color = if (index == selectedFrame) Color(0xFF34466D) else Color(0xFF202735),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.size(width = 66.dp, height = 60.dp)
-                        .border(1.dp, if (index == selectedFrame) Color(0xFF91ACFF) else Color(0xFF39445A),
-                            RoundedCornerShape(8.dp))
+                        .border(1.dp, if (index == selectedFrame) Color(0xFF91ACFF) else Color(0xFF39445A), RoundedCornerShape(8.dp))
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Text("${index + 1}", color = Color.White, fontSize = 15.sp)
                         Text("${frame.strokes.size} gores", color = Color(0xFF9DAAC0), fontSize = 9.sp)
                     }
@@ -267,26 +345,52 @@ fun AnimationEditorScreen() {
         Text("Frame ${selectedFrame + 1}/${frames.size} • Tarik jari untuk menggambar",
             color = Color(0xFF8995AA), fontSize = 10.sp)
     }
+
+    if (showAssets) {
+        val categories = listOf("Semua", "Karakter", "Alam", "Bangunan", "Kendaraan", "Objek")
+        val filtered = assetCatalog.filter {
+            (assetCategory == "Semua" || it.category == assetCategory) &&
+                (assetQuery.isBlank() || it.name.contains(assetQuery, ignoreCase = true))
+        }
+        AlertDialog(
+            onDismissRequest = { showAssets = false },
+            title = { Text("NEXUS ASSET LIBRARY") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = assetQuery, onValueChange = { assetQuery = it },
+                        label = { Text("Cari aset") }, singleLine = true)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        categories.forEach { category ->
+                            FilterChip(selected = assetCategory == category,
+                                onClick = { assetCategory = category }, label = { Text(category) })
+                        }
+                    }
+                    filtered.forEach { asset ->
+                        TextButton(onClick = { insertAsset(asset) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("${asset.name}  •  ${asset.category}")
+                        }
+                    }
+                    if (filtered.isEmpty()) Text("Aset tidak ditemukan.")
+                    Text("Pilih aset untuk menambahkannya ke tengah kanvas pada frame aktif.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAssets = false }) { Text("Tutup") } }
+        )
+    }
 }
 
 private fun encodeProject(frames: List<AnimationFrame>): String {
-    val root = JSONObject()
-    root.put("format", "nexus2d")
-    root.put("version", 2)
+    val root = JSONObject().put("format", "nexus2d").put("version", 3)
     val frameArray = JSONArray()
     frames.forEach { frame ->
         val strokes = JSONArray()
         frame.strokes.forEach { stroke ->
-            val item = JSONObject()
-            item.put("color", stroke.color.toArgb())
-            item.put("width", stroke.width.toDouble())
-            item.put("eraser", stroke.eraser)
             val points = JSONArray()
-            stroke.points.forEach { point ->
-                points.put(JSONObject().put("x", point.x.toDouble()).put("y", point.y.toDouble()))
-            }
-            item.put("points", points)
-            strokes.put(item)
+            stroke.points.forEach { point -> points.put(JSONObject().put("x", point.x.toDouble()).put("y", point.y.toDouble())) }
+            strokes.put(JSONObject().put("color", stroke.color.toArgb()).put("width", stroke.width.toDouble())
+                .put("eraser", stroke.eraser).put("points", points))
         }
         frameArray.put(JSONObject().put("strokes", strokes))
     }
@@ -310,12 +414,7 @@ private fun decodeProject(raw: String): List<AnimationFrame> {
                 val point = pointArray.getJSONObject(k)
                 points.add(Offset(point.getDouble("x").toFloat(), point.getDouble("y").toFloat()))
             }
-            strokes.add(StrokeData(
-                points = points,
-                color = Color(item.getInt("color")),
-                width = item.getDouble("width").toFloat(),
-                eraser = item.optBoolean("eraser", false)
-            ))
+            strokes.add(StrokeData(points, Color(item.getInt("color")), item.getDouble("width").toFloat(), item.optBoolean("eraser", false)))
         }
         result.add(AnimationFrame(strokes))
     }
@@ -324,8 +423,7 @@ private fun decodeProject(raw: String): List<AnimationFrame> {
 
 @Composable
 private fun SmallAction(label: String, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)) {
+    FilledTonalButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)) {
         Text(label, fontSize = 10.sp)
     }
 }
@@ -338,10 +436,7 @@ private fun pathFrom(points: List<Offset>): Path = Path().apply {
 }
 
 private fun DrawScope.drawStroke(stroke: StrokeData, tint: Color) {
-    if (stroke.points.size > 1) {
-        drawPath(pathFrom(stroke.points), tint,
-            style = Stroke(width = stroke.width, cap = StrokeCap.Round))
-    } else if (stroke.points.size == 1) {
-        drawCircle(tint, radius = stroke.width / 2, center = stroke.points.first())
-    }
+    if (stroke.points.size > 1) drawPath(pathFrom(stroke.points), tint,
+        style = Stroke(width = stroke.width, cap = StrokeCap.Round))
+    else if (stroke.points.size == 1) drawCircle(tint, radius = stroke.width / 2, center = stroke.points.first())
 }
