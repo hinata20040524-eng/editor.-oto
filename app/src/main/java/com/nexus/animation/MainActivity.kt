@@ -10,6 +10,9 @@ import androidx.compose.ui.graphics.Color
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val bridge = NexusCommandBridge(applicationContext)
+        NexusBridgeRuntime.token = bridge.token
+        bridge.start()
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
