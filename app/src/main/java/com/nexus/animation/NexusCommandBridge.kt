@@ -1,0 +1,129 @@
+package com.nexus.animation
+
+import android.content.Context
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.UUID
+import java.util.concurrent.Executors
+
+data class NexusBridgeCommand(
+    val payload: JSONObject,
+    val result: CompletableDeferred<JSONObject> = CompletableDeferred()
+)
+
+object NexusCommandBus {
+    val commands = Channel<NexusBridgeCommand>(Channel.UNLIMITED)
+}
+
+class NexusCommandBridge(context: Context) {
+    private val appContext = context.applicationContext
+    private val executor = Executors.newSingleThreadExecutor()
+    @Volatile private var server: ServerSocket? = null
+    val token: String
+
+    init {
+        val prefs = appContext.getSharedPreferences("nexus_bridge", Context.MODE_PRIVATE)
+        token = prefs.getString("token", null) ?: UUID.randomUUID().toString().also {
+            prefs.edit().putString("token", it).apply()
+        }
+    }
+
+    fun start() {
+        if (server != null) return
+        executor.execute {
+            try {
+                val socketServer = ServerSocket(8765, 16, java.net.InetAddress.getByName("127.0.0.1"))
+                server = socketServer
+                while (!socketServer.isClosed) {
+                    val client = socketServer.accept()
+                    executor.execute { handle(client) }
+                }
+            } catch (_: Exception) {
+                server = null
+            }
+        }
+    }
+
+    private fun handle(socket: Socket) {
+        socket.use { client ->
+            try {
+                client.soTimeout = 5000
+                val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.UTF_8))
+                val requestLine = reader.readLine() ?: return
+                val parts = requestLine.split(" ")
+                if (parts.size < 2) return
+                val method = parts[0]
+                val path = parts[1]
+                var contentLength = 0
+                var authorization = ""
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (line.isEmpty()) break
+                    if (line.startsWith("Content-Length:", true)) contentLength = line.substringAfter(":").trim().toIntOrNull() ?: 0
+                    if (line.startsWith("Authorization:", true)) authorization = line.substringAfter(":").trim()
+                }
+                if (method == "GET" && path == "/health") {
+                    respond(client, 200, JSONObject().put("status", "online").put("service", "NEXUS Android Bridge").toString())
+                    return
+                }
+                if (authorization != "Bearer $token") {
+                    respond(client, 401, JSONObject().put("error", "unauthorized").toString())
+                    return
+                }
+                if (method != "POST" || path != "/command") {
+                    respond(client, 404, JSONObject().put("error", "not_found").toString())
+                    return
+                }
+                if (contentLength !in 1..16384) {
+                    respond(client, 400, JSONObject().put("error", "invalid_content_length").toString())
+                    return
+                }
+                val body = CharArray(contentLength)
+                var offset = 0
+                while (offset < contentLength) {
+                    val count = reader.read(body, offset, contentLength - offset)
+                    if (count < 0) break
+                    offset += count
+                }
+                if (offset != contentLength) {
+                    respond(client, 400, JSONObject().put("error", "incomplete_body").toString())
+                    return
+                }
+                val payload = JSONObject(String(body))
+                val command = NexusBridgeCommand(payload)
+                runBlocking {
+                    withTimeout(4000) { NexusCommandBus.commands.send(command) }
+                    val result = withTimeout(5000) { command.result.await() }
+                    respond(client, 200, result.toString())
+                }
+            } catch (e: Exception) {
+                try {
+                    respond(client, 500, JSONObject().put("error", e.message ?: "bridge_error").toString())
+                } catch (_: Exception) { }
+            }
+        }
+    }
+
+    private fun respond(socket: Socket, status: Int, body: String) {
+        val phrase = when (status) {
+            200 -> "OK"
+            400 -> "Bad Request"
+            401 -> "Unauthorized"
+            404 -> "Not Found"
+            else -> "Internal Server Error"
+        }
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val header = "HTTP/1.1 $status $phrase\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n"
+        val output = socket.getOutputStream()
+        output.write(header.toByteArray(Charsets.UTF_8))
+        output.write(bytes)
+        output.flush()
+    }
+}
