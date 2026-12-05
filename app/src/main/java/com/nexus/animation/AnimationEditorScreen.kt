@@ -536,7 +536,7 @@ fun AnimationEditorScreen() {
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                "BRIDGE 0.0.0.0:8765 • TOKEN ${NexusBridgeRuntime.token.take(8)}…",
+                "BRIDGE 127.0.0.1:8765 • TOKEN ${NexusBridgeRuntime.token.take(8)}…",
                 color = Color(0xFF64748B), fontSize = 8.sp, maxLines = 1
             )
             TextButton(
