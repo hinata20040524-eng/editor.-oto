@@ -6,8 +6,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.UUID
@@ -61,19 +60,42 @@ class NexusCommandBridge(context: Context) {
         socket.use { client ->
             try {
                 client.soTimeout = 5000
-                val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.UTF_8))
-                val requestLine = reader.readLine() ?: return
-                val parts = requestLine.split(" ")
-                if (parts.size < 2) return
+                val input = client.getInputStream()
+                val headerBytes = ByteArrayOutputStream()
+                var matched = 0
+                val terminator = byteArrayOf(13, 10, 13, 10)
+                while (headerBytes.size() < 16384 && matched < 4) {
+                    val value = input.read()
+                    if (value < 0) break
+                    headerBytes.write(value)
+                    matched = when {
+                        value == (terminator[matched].toInt() and 0xff) -> matched + 1
+                        value == 13 -> 1
+                        else -> 0
+                    }
+                }
+                if (matched != 4) {
+                    respond(client, 400, JSONObject().put("error", "incomplete_headers").toString())
+                    return
+                }
+                val headerText = headerBytes.toString(Charsets.ISO_8859_1.name())
+                val lines = headerText.split("\r\n")
+                val parts = lines.firstOrNull()?.split(" ") ?: emptyList()
+                if (parts.size < 2) {
+                    respond(client, 400, JSONObject().put("error", "invalid_request_line").toString())
+                    return
+                }
                 val method = parts[0]
                 val path = parts[1]
                 var contentLength = 0
                 var authorization = ""
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    if (line.isEmpty()) break
-                    if (line.startsWith("Content-Length:", true)) contentLength = line.substringAfter(":").trim().toIntOrNull() ?: 0
-                    if (line.startsWith("Authorization:", true)) authorization = line.substringAfter(":").trim()
+                for (line in lines.drop(1)) {
+                    if (line.startsWith("Content-Length:", true)) {
+                        contentLength = line.substringAfter(":").trim().toIntOrNull() ?: 0
+                    }
+                    if (line.startsWith("Authorization:", true)) {
+                        authorization = line.substringAfter(":").trim()
+                    }
                 }
                 if (method == "GET" && path == "/health") {
                     val active = server?.isBound == true && server?.isClosed == false
@@ -98,10 +120,10 @@ class NexusCommandBridge(context: Context) {
                     respond(client, 400, JSONObject().put("error", "invalid_content_length").toString())
                     return
                 }
-                val body = CharArray(contentLength)
+                val bodyBytes = ByteArray(contentLength)
                 var offset = 0
                 while (offset < contentLength) {
-                    val count = reader.read(body, offset, contentLength - offset)
+                    val count = input.read(bodyBytes, offset, contentLength - offset)
                     if (count < 0) break
                     offset += count
                 }
@@ -109,7 +131,7 @@ class NexusCommandBridge(context: Context) {
                     respond(client, 400, JSONObject().put("error", "incomplete_body").toString())
                     return
                 }
-                val payload = JSONObject(String(body))
+                val payload = JSONObject(String(bodyBytes, Charsets.UTF_8))
                 val command = NexusBridgeCommand(payload)
                 runBlocking {
                     withTimeout(4000) { NexusCommandBus.commands.send(command) }
