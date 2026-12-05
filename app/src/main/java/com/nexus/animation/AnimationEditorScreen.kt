@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,6 +112,7 @@ private val assetCatalog = listOf(
 @Composable
 fun AnimationEditorScreen() {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val frames = remember { mutableStateListOf(AnimationFrame()) }
     val undoStack = remember { mutableStateListOf<List<AnimationFrame>>() }
     val redoStack = remember { mutableStateListOf<List<AnimationFrame>>() }
@@ -318,7 +321,7 @@ fun AnimationEditorScreen() {
                 Text("NEXUS", color = Color(0xFF8EA8FF), fontSize = 12.sp)
                 Text("2D ANIMATION STUDIO", color = Color.White, fontSize = 17.sp)
             }
-            Text("BUILD 005", color = Color(0xFF8D98AE), fontSize = 10.sp)
+            Text("BUILD 006", color = Color(0xFF8D98AE), fontSize = 10.sp)
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -527,10 +530,23 @@ fun AnimationEditorScreen() {
             }
         }
         Spacer(Modifier.height(5.dp))
-        Text(
-            "BRIDGE 127.0.0.1:8765 • TOKEN ${NexusBridgeRuntime.token}",
-            color = Color(0xFF64748B), fontSize = 8.sp, maxLines = 1
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                "BRIDGE 0.0.0.0:8765 • TOKEN ${NexusBridgeRuntime.token.take(8)}…",
+                color = Color(0xFF64748B), fontSize = 8.sp, maxLines = 1
+            )
+            TextButton(
+                onClick = {
+                    clipboard.setText(AnnotatedString(NexusBridgeRuntime.token))
+                    Toast.makeText(context, "Token bridge disalin", Toast.LENGTH_SHORT).show()
+                },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+            ) { Text("Salin token", fontSize = 9.sp) }
+        }
         Text(
             if (selectedObjectId != null) "OBJEK TERPILIH • Gunakan Ukuran dan Putar"
             else if (moveMode) "MODE PINDAH • Sentuh lalu geser objek"
