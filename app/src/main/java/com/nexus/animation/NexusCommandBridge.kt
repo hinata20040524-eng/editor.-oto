@@ -30,8 +30,8 @@ class NexusCommandBridge(context: Context) {
 
     init {
         val prefs = appContext.getSharedPreferences("nexus_bridge", Context.MODE_PRIVATE)
-        token = prefs.getString("token", null) ?: UUID.randomUUID().toString().also {
-            prefs.edit().putString("token", it).apply()
+        token = prefs.getString("token_v2", null) ?: UUID.randomUUID().toString().also {
+            prefs.edit().putString("token_v2", it).apply()
         }
     }
 
@@ -39,7 +39,7 @@ class NexusCommandBridge(context: Context) {
         if (server != null) return
         executor.execute {
             try {
-                val socketServer = ServerSocket(8765, 16, java.net.InetAddress.getByName("127.0.0.1"))
+                val socketServer = ServerSocket(8765, 16, java.net.InetAddress.getByName("0.0.0.0"))
                 server = socketServer
                 while (!socketServer.isClosed) {
                     val client = socketServer.accept()
@@ -70,7 +70,7 @@ class NexusCommandBridge(context: Context) {
                     if (line.startsWith("Authorization:", true)) authorization = line.substringAfter(":").trim()
                 }
                 if (method == "GET" && path == "/health") {
-                    respond(client, 200, JSONObject().put("status", "online").put("service", "NEXUS Android Bridge").toString())
+                    respond(client, 200, JSONObject().put("status", "online").put("service", "NEXUS Android Bridge").put("bind", "0.0.0.0").put("port", 8765).toString())
                     return
                 }
                 if (authorization != "Bearer $token") {
