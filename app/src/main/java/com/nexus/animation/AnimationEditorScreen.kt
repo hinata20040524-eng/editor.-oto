@@ -23,6 +23,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,6 +112,7 @@ private val assetCatalog = listOf(
 @Composable
 fun AnimationEditorScreen() {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val frames = remember { mutableStateListOf(AnimationFrame()) }
     val undoStack = remember { mutableStateListOf<List<AnimationFrame>>() }
     val redoStack = remember { mutableStateListOf<List<AnimationFrame>>() }
@@ -214,6 +217,96 @@ fun AnimationEditorScreen() {
         Toast.makeText(context, "${asset.name} ditambahkan. Geser untuk memindahkan.", Toast.LENGTH_SHORT).show()
     }
 
+    LaunchedEffect(Unit) {
+        for (command in NexusCommandBus.commands) {
+            try {
+                val payload = command.payload
+                val action = payload.optString("action")
+                val response = when (action) {
+                    "status" -> JSONObject().put("ok", true).put("frame_count", frames.size)
+                        .put("selected_frame", selectedFrame).put("selected_object", selectedObjectId)
+                    "add_frame" -> {
+                        snapshot()
+                        val index = (selectedFrame + 1).coerceAtMost(frames.size)
+                        frames.add(index, AnimationFrame())
+                        selectedFrame = index
+                        JSONObject().put("ok", true).put("selected_frame", selectedFrame)
+                    }
+                    "duplicate_frame" -> {
+                        snapshot()
+                        val index = selectedFrame + 1
+                        frames.add(index, frames[selectedFrame].copy(strokes = frames[selectedFrame].strokes.toList()))
+                        selectedFrame = index
+                        JSONObject().put("ok", true).put("selected_frame", selectedFrame)
+                    }
+                    "select_frame" -> {
+                        val index = payload.optInt("index", -1)
+                        if (index !in frames.indices) JSONObject().put("ok", false).put("error", "frame_index_out_of_range")
+                        else {
+                            selectedFrame = index
+                            isPlaying = false
+                            JSONObject().put("ok", true).put("selected_frame", selectedFrame)
+                        }
+                    }
+                    "add_asset" -> {
+                        val asset = assetCatalog.firstOrNull { it.id == payload.optString("asset_id") }
+                        if (asset == null) JSONObject().put("ok", false).put("error", "asset_not_found")
+                        else {
+                            insertAsset(asset)
+                            JSONObject().put("ok", true).put("asset_id", asset.id).put("object_id", selectedObjectId)
+                        }
+                    }
+                    "delete_selected_object" -> {
+                        val id = selectedObjectId
+                        if (id == null) JSONObject().put("ok", false).put("error", "no_object_selected")
+                        else {
+                            snapshot()
+                            frames[selectedFrame] = frames[selectedFrame].copy(
+                                strokes = frames[selectedFrame].strokes.filterNot { it.objectId == id }
+                            )
+                            selectedObjectId = null
+                            JSONObject().put("ok", true)
+                        }
+                    }
+                    "move_selected_object" -> {
+                        val id = selectedObjectId
+                        if (id == null) JSONObject().put("ok", false).put("error", "no_object_selected")
+                        else {
+                            val dx = payload.optDouble("dx", 0.0).toFloat()
+                            val dy = payload.optDouble("dy", 0.0).toFloat()
+                            if (!dx.isFinite() || !dy.isFinite() || kotlin.math.abs(dx) > 2000f || kotlin.math.abs(dy) > 2000f) {
+                                JSONObject().put("ok", false).put("error", "invalid_offset")
+                            } else {
+                                snapshot()
+                                frames[selectedFrame] = frames[selectedFrame].copy(strokes = frames[selectedFrame].strokes.map {
+                                    if (it.objectId == id) it.copy(points = it.points.map { point -> point + Offset(dx, dy) }) else it
+                                })
+                                JSONObject().put("ok", true)
+                            }
+                        }
+                    }
+                    "transform_selected_object" -> {
+                        if (selectedObjectId == null) JSONObject().put("ok", false).put("error", "no_object_selected")
+                        else {
+                            val scale = payload.optDouble("scale", 1.0).toFloat()
+                            val degrees = payload.optDouble("degrees", 0.0).toFloat()
+                            if (!scale.isFinite() || scale !in 0.1f..5f || !degrees.isFinite() || kotlin.math.abs(degrees) > 360f) {
+                                JSONObject().put("ok", false).put("error", "invalid_transform")
+                            } else {
+                                transformSelected(scale = scale, degrees = degrees)
+                                JSONObject().put("ok", true)
+                            }
+                        }
+                    }
+                    else -> JSONObject().put("ok", false).put("error", "unknown_action")
+                }
+                command.result.complete(response)
+            } catch (e: Exception) {
+                command.result.complete(JSONObject().put("ok", false).put("error", e.message ?: "command_failed"))
+            }
+        }
+    }
+
     LaunchedEffect(isPlaying, fps, frames.size) {
         while (isPlaying && frames.isNotEmpty()) {
             delay(1000L / fps.coerceIn(1, 30))
@@ -228,7 +321,7 @@ fun AnimationEditorScreen() {
                 Text("NEXUS", color = Color(0xFF8EA8FF), fontSize = 12.sp)
                 Text("2D ANIMATION STUDIO", color = Color.White, fontSize = 17.sp)
             }
-            Text("BUILD 005", color = Color(0xFF8D98AE), fontSize = 10.sp)
+            Text("BUILD 006", color = Color(0xFF8D98AE), fontSize = 10.sp)
         }
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -437,6 +530,23 @@ fun AnimationEditorScreen() {
             }
         }
         Spacer(Modifier.height(5.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                "BRIDGE 127.0.0.1:8765 • TOKEN ${NexusBridgeRuntime.token.take(8)}…",
+                color = Color(0xFF64748B), fontSize = 8.sp, maxLines = 1
+            )
+            TextButton(
+                onClick = {
+                    clipboard.setText(AnnotatedString(NexusBridgeRuntime.token))
+                    Toast.makeText(context, "Token bridge disalin", Toast.LENGTH_SHORT).show()
+                },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+            ) { Text("Salin token", fontSize = 9.sp) }
+        }
         Text(
             if (selectedObjectId != null) "OBJEK TERPILIH • Gunakan Ukuran dan Putar"
             else if (moveMode) "MODE PINDAH • Sentuh lalu geser objek"
