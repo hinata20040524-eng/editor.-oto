@@ -32,7 +32,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
-import org.json.JSONObject
 import java.util.UUID
 
 private data class StrokeData(
