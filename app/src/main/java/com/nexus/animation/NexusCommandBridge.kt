@@ -24,7 +24,7 @@ object NexusCommandBus {
 
 class NexusCommandBridge(context: Context) {
     private val appContext = context.applicationContext
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newCachedThreadPool()
     @Volatile private var server: ServerSocket? = null
     val token: String
 
@@ -127,3 +127,5 @@ class NexusCommandBridge(context: Context) {
         output.flush()
     }
 }
+
+object NexusBridgeRuntime { @Volatile var token: String = "" }
