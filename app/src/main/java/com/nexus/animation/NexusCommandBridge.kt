@@ -26,26 +26,32 @@ class NexusCommandBridge(context: Context) {
     private val appContext = context.applicationContext
     private val executor = Executors.newCachedThreadPool()
     @Volatile private var server: ServerSocket? = null
+    @Volatile private var lastError: String? = null
     val token: String
 
     init {
         val prefs = appContext.getSharedPreferences("nexus_bridge", Context.MODE_PRIVATE)
         token = prefs.getString("token_v3", null) ?: UUID.randomUUID().toString().also {
-            prefs.edit().putString("token_v2", it).apply()
+            prefs.edit().putString("token_v3", it).apply()
         }
     }
 
+    @Synchronized
     fun start() {
-        if (server != null) return
+        if (server?.isClosed == false) return
+        lastError = null
         executor.execute {
             try {
                 val socketServer = ServerSocket(8765, 16, java.net.InetAddress.getByName("127.0.0.1"))
                 server = socketServer
+                lastError = null
                 while (!socketServer.isClosed) {
                     val client = socketServer.accept()
                     executor.execute { handle(client) }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                lastError = e.message ?: e.javaClass.simpleName
+                try { server?.close() } catch (_: Exception) { }
                 server = null
             }
         }
@@ -70,7 +76,14 @@ class NexusCommandBridge(context: Context) {
                     if (line.startsWith("Authorization:", true)) authorization = line.substringAfter(":").trim()
                 }
                 if (method == "GET" && path == "/health") {
-                    respond(client, 200, JSONObject().put("status", "online").put("service", "NEXUS Android Bridge").put("bind", "127.0.0.1").put("port", 8765).toString())
+                    val active = server?.isBound == true && server?.isClosed == false
+                    val health = JSONObject()
+                        .put("status", if (active) "online" else "offline")
+                        .put("service", "NEXUS Android Bridge")
+                        .put("bind", "127.0.0.1")
+                        .put("port", 8765)
+                    lastError?.let { health.put("error", it) }
+                    respond(client, if (active) 200 else 503, health.toString())
                     return
                 }
                 if (authorization != "Bearer $token") {
@@ -117,6 +130,7 @@ class NexusCommandBridge(context: Context) {
             400 -> "Bad Request"
             401 -> "Unauthorized"
             404 -> "Not Found"
+            503 -> "Service Unavailable"
             else -> "Internal Server Error"
         }
         val bytes = body.toByteArray(Charsets.UTF_8)
